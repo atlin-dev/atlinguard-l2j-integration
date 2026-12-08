@@ -139,7 +139,7 @@ com.atlinguard.integration.AtlinGuardHwid.authenticated(
     });
 ```
 
-The listener belongs to that one connection. `alive()` must turn false as soon as that connection closes or the client is detached, and `hwid` must write to that same client object, never look the client up again by account: if the player reconnects, a late answer for the old connection must not reach the new one. `hwid` is called at most once, from the adapter thread; keep it to the assignment above.
+The listener belongs to that one connection. `hwid` must write to that same client object, never look the client up again by account: if the player reconnects, a late answer for the old connection must not reach the new one. `alive()` lets the adapter stop early; return false once the client is detached or its connection is known to be closed. Some sources only mark a connection closed when the GameServer closes it, so `alive()` may stay true after the player drops; that is safe, because the AtlinGateway stops answering for a closed connection and the answer would only reach the old client object. `hwid` is called at most once, from the adapter thread; keep it to the assignment above, and keep both methods free of exceptions.
 
 ## Rules that read the HWID
 
@@ -173,5 +173,4 @@ Copy `AtlinGuard.ini` to the GameServer `config` folder and fill in the values f
 3. With step 3, open two game windows on the same computer with two accounts: both get the same HWID. A second computer gets a different one.
 4. Point `AtlinGatewayPort` to an unused port and log in again: the login works and, with step 3, `getHWID()` stays `null` and the actions that need a HWID refuse to start.
 
-A refused login report shows `AtlinGuard: login report not accepted` once, with the reason. A failed HWID lookup shows one line such as `AtlinGuard: HWID lookup failed (AtlinGateway unreachable); retrying, login is unaffected.` and one line when lookups work again. `HTTP 401` means a wrong token, `HTTP 404` means the account integration is off in the panel, and `HTTP 409` means the adapter is sending an address that is not the player connection.
-
+A refused login report shows `AtlinGuard: login report not accepted` once, with the reason. A failed HWID lookup shows one line such as `AtlinGuard: HWID lookup failed (AtlinGateway unreachable); retrying, login is unaffected.` and one line when lookups work again. `HTTP 401` means a wrong token, `HTTP 404` means the account integration is off in the panel, and `HTTP 409` means the adapter is sending an address that is not the player connection. An exception thrown by `alive()` or `hwid()` shows `AtlinGuard: HWID listener failed` once, with the exception name.

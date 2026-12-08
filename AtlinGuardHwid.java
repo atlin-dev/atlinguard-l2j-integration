@@ -3,7 +3,6 @@ package com.atlinguard.integration;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.Reader;
 import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
@@ -13,7 +12,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.Properties;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -43,7 +43,7 @@ public final class AtlinGuardHwid {
     private static final int MAX_PENDING = 8192;
     private static final int MAX_FAILURES = 40;
     private static final int MAX_UNKNOWN_PEER = 3;
-    private static final long[] BACKOFF_MS = {1000, 1000, 2000, 2000, 5000, 5000, 10000, 15000};
+    private static final long[] BACKOFF_MS = {1000, 1000, 2000, 2000, 5000, 5000, 10000, 15000, 30000, 60000};
 
     private static final AtomicInteger PENDING = new AtomicInteger();
     private static final Object LOG_LOCK = new Object();
@@ -55,6 +55,8 @@ public final class AtlinGuardHwid {
     private static volatile String authorization;
     private static int lastLoginStatus = 202;
     private static String lastLookup = "ok";
+    private static volatile boolean queueFull;
+    private static boolean listenerFailed;
 
     private AtlinGuardHwid() {
     }
@@ -68,16 +70,9 @@ public final class AtlinGuardHwid {
 
         try {
 
-            final Path file = Paths.get(CONFIG_FILE);
-            final Properties config = new Properties();
+            final Map<String, String> config = readConfig(Paths.get(CONFIG_FILE));
 
-            if (Files.isRegularFile(file)) {
-                try (Reader input = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-                    config.load(input);
-                }
-            }
-
-            final String tokenFile = config.getProperty("AccountAdapterTokenFile", "").trim();
+            final String tokenFile = config.getOrDefault("AccountAdapterTokenFile", "");
             if (tokenFile.isEmpty()) {
                 LOGGER.info("AtlinGuard: HWID history disabled (AccountAdapterTokenFile is not set).");
                 return;
@@ -89,7 +84,11 @@ public final class AtlinGuardHwid {
                 return;
             }
 
-            final int port = Integer.parseInt(config.getProperty("AtlinGatewayPort", "28930").trim());
+            final int port = port(config.getOrDefault("AtlinGatewayPort", "28930"));
+            if (port < 0) {
+                LOGGER.warning("AtlinGuard: HWID history unavailable (AtlinGatewayPort must be a number from 1 to 65535); login is unaffected.");
+                return;
+            }
             authorization = "Bearer " + token;
             loginEndpoint = new URL("http", "127.0.0.1", port, "/internal/v1/account-hwid/login");
             sessionEndpoint = new URL("http", "127.0.0.1", port, "/internal/v1/account-hwid/session");
@@ -110,6 +109,39 @@ public final class AtlinGuardHwid {
             executor = null;
             LOGGER.warning("AtlinGuard: HWID history unavailable (" + e.getClass().getSimpleName() + "); login is unaffected.");
 
+        }
+    }
+
+    /**
+     * Reads key = value lines. Values are taken as written, so Windows paths keep their
+     * backslashes; java.util.Properties would treat them as escapes.
+     */
+    private static Map<String, String> readConfig(Path file) throws java.io.IOException {
+
+        final Map<String, String> config = new HashMap<>();
+        if (!Files.isRegularFile(file)) {
+            return config;
+        }
+        for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+            String text = line.trim();
+            if (text.startsWith("\uFEFF")) {
+                text = text.substring(1).trim();
+            }
+            final int separator = text.indexOf('=');
+            if (text.isEmpty() || (text.charAt(0) == '#') || (text.charAt(0) == ';') || (separator <= 0)) {
+                continue;
+            }
+            config.put(text.substring(0, separator).trim(), text.substring(separator + 1).trim());
+        }
+        return config;
+    }
+
+    private static int port(String value) {
+        try {
+            final int port = Integer.parseInt(value.trim());
+            return ((port >= 1) && (port <= 65535)) ? port : -1;
+        } catch (NumberFormatException e) {
+            return -1;
         }
     }
 
@@ -145,8 +177,12 @@ public final class AtlinGuardHwid {
      */
     public static void authenticated(String account, SocketAddress peer, Listener listener) {
 
+        if (listener == null) {
+            authenticated(account, peer);
+            return;
+        }
         final String report = report(account, peer);
-        if ((report == null) || (listener == null)) {
+        if (report == null) {
             return;
         }
         submit(new Lookup(report, listener));
@@ -181,11 +217,12 @@ public final class AtlinGuardHwid {
         }
         if (PENDING.incrementAndGet() > MAX_PENDING) {
             PENDING.decrementAndGet();
-            lookupState("busy", "AtlinGuard: too many logins waiting for the AtlinGateway; new logins are not reported.");
+            queueState(true);
             return;
         }
         try {
             pool.execute(task);
+            queueState(false);
         } catch (RuntimeException e) {
             PENDING.decrementAndGet();
         }
@@ -245,7 +282,13 @@ public final class AtlinGuardHwid {
                 }
 
             } catch (Throwable t) {
-                // A listener or parsing failure must never reach the GameServer.
+                // A listener failure must never reach the GameServer, but the developer has to see it once.
+                synchronized (LOG_LOCK) {
+                    if (!listenerFailed) {
+                        listenerFailed = true;
+                        LOGGER.warning("AtlinGuard: HWID listener failed (" + t.getClass().getSimpleName() + "); check alive() and hwid(), login is unaffected.");
+                    }
+                }
             } finally {
                 if (!again) {
                     PENDING.decrementAndGet();
@@ -292,6 +335,22 @@ public final class AtlinGuardHwid {
         }
     }
 
+    private static void queueState(boolean full) {
+        if (queueFull == full) {
+            return;
+        }
+        synchronized (LOG_LOCK) {
+            if (queueFull != full) {
+                queueFull = full;
+                if (full) {
+                    LOGGER.warning("AtlinGuard: too many logins waiting for the AtlinGateway; new logins are not reported.");
+                } else {
+                    LOGGER.info("AtlinGuard: logins are reported again.");
+                }
+            }
+        }
+    }
+
     private static void lookupState(String state, String message) {
         synchronized (LOG_LOCK) {
             if (!state.equals(lastLookup)) {
@@ -305,7 +364,11 @@ public final class AtlinGuardHwid {
         }
     }
 
-    /** Sends one request and returns its status and body; status -1 when the AtlinGateway is unreachable. */
+    /**
+     * Sends one request and returns its status and body; status -1 when the AtlinGateway is
+     * unreachable. A response read to the end leaves its socket to the JDK keep-alive cache,
+     * so pending lookups reuse one loopback connection instead of opening one per request.
+     */
     private static Response post(URL endpoint, String body) {
         HttpURLConnection connection = null;
         try {
@@ -322,19 +385,19 @@ public final class AtlinGuardHwid {
                 output.write(bytes);
             }
             final int status = connection.getResponseCode();
+            final InputStream stream = (status < 400) ? connection.getInputStream() : connection.getErrorStream();
             String text = "";
-            if ((status == 200) || (status == 202)) {
-                try (InputStream input = connection.getInputStream()) {
+            if (stream != null) {
+                try (InputStream input = stream) {
                     text = read(input);
                 }
             }
-            return new Response(status, text);
+            return new Response(status, ((status == 200) || (status == 202)) ? text : "");
         } catch (Exception e) {
-            return new Response(-1, "");
-        } finally {
             if (connection != null) {
                 connection.disconnect();
             }
+            return new Response(-1, "");
         }
     }
 
