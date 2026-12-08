@@ -67,17 +67,17 @@ public SocketAddress getRemoteSocketAddress()
 }
 ```
 
-The address must be the remote IP and port of the connection the GameServer accepted. Players reach the GameServer through the AtlinGuard gateway, so they all show the same local IP and only the port identifies each connection. Never use only the IP, the GameServer listening port or the LoginServer address.
+The address must be the remote IP and port of the connection the GameServer accepted. Players reach the GameServer through AtlinGateway, so they all show the same local IP and only the port identifies each connection. Never use only the IP, the GameServer listening port or the LoginServer address.
 
 `authenticated` never throws and ignores a null address. Keep the expressions you pass to it free of exceptions too, as in the examples above.
 
 ## Configuration
 
-Copy `AtlinGuard.ini` to the GameServer `config` folder and fill in the values from the server operator. The GameServer and the TenantServer must run on the same machine, because the adapter only talks to `127.0.0.1`.
+Copy `AtlinGuard.ini` to the GameServer `config` folder and fill in the values from the server operator. The GameServer and the AtlinGateway must run on the same machine, because the adapter only talks to `127.0.0.1`.
 
 | Key | Value |
 |---|---|
 | `AccountAdapterTokenFile` | path of the token file, readable by the account that runs the GameServer; empty keeps the adapter disabled |
-| `TenantServerPort` | TenantServer internal port on `127.0.0.1`, default `28930` |
+| `AtlinGatewayPort` | AtlinGateway internal port on `127.0.0.1`, default `28930` |
 
-When configured, the GameServer log shows `AtlinGuard: HWID history enabled.` at startup; no `AtlinGuard` line at all means `start()` is not being called. A refused report shows `AtlinGuard: login report not accepted` once, with the reason, and login must keep working with the TenantServer stopped.
+When configured, the GameServer log shows `AtlinGuard: HWID history enabled.` at startup; no `AtlinGuard` line at all means `start()` is not being called. A refused report shows `AtlinGuard: login report not accepted` once, with the reason, and login must keep working with the AtlinGateway stopped.

@@ -58,7 +58,7 @@ public final class AtlinGuardHwid {
                 return;
             }
 
-            final int port = Integer.parseInt(config.getProperty("TenantServerPort", "28930").trim());
+            final int port = Integer.parseInt(config.getProperty("AtlinGatewayPort", "28930").trim());
             authorization = "Bearer " + token;
             endpoint = new URL("http", "127.0.0.1", port, "/internal/v1/account-hwid/login");
 
@@ -95,7 +95,7 @@ public final class AtlinGuardHwid {
         }
 
         final String escaped = account.replace("\\", "\\\\").replace("\"", "\\\"");
-        QUEUE.offer("{\"version\":1,\"account\":\"" + escaped + "\",\"gatewayPeer\":\"" + host + ":" + address.getPort() + "\"}");
+        QUEUE.offer("{\"version\":1,\"account\":\"" + escaped + "\",\"proxyPeer\":\"" + host + ":" + address.getPort() + "\"}");
     }
 
     /** Sends queued reports one at a time and logs only when the result changes. */
@@ -116,14 +116,14 @@ public final class AtlinGuardHwid {
                 if (status == 202) {
                     LOGGER.info("AtlinGuard: login reports accepted again.");
                 } else {
-                    LOGGER.warning("AtlinGuard: login report not accepted (" + (status < 0 ? "TenantServer unreachable" : "HTTP " + status) + ").");
+                    LOGGER.warning("AtlinGuard: login report not accepted (" + (status < 0 ? "AtlinGateway unreachable" : "HTTP " + status) + ").");
                 }
                 lastStatus = status;
             }
         }
     }
 
-    /** Sends one report and returns the HTTP status, or -1 when the TenantServer is unreachable. */
+    /** Sends one report and returns the HTTP status, or -1 when the AtlinGateway is unreachable. */
     private static int post(String body) {
         HttpURLConnection connection = null;
         try {
