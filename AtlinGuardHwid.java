@@ -12,12 +12,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.HashMap;
-import java.util.Map;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Logger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Optional AtlinGuard account/HWID integration for L2J GameServers.
@@ -39,7 +39,11 @@ public final class AtlinGuardHwid {
     }
 
     private static final Logger LOGGER = Logger.getLogger(AtlinGuardHwid.class.getName());
-    private static final String CONFIG_FILE = "./config/AtlinGuard.ini";
+    // The account adapter file AtlinGuard Setup (Windows) or the operator (Linux) writes on the
+    // GameServer machine, with the AtlinGateway internal port and the adapter token.
+    private static final String LINUX_ADAPTER_FILE = "/etc/atlinguard-adapter/account-adapter.json";
+    private static final Pattern PORT_FIELD = Pattern.compile("\"port\"\\s*:\\s*(\\d{1,5})");
+    private static final Pattern TOKEN_FIELD = Pattern.compile("\"token\"\\s*:\\s*\"([\\x21\\x23-\\x5b\\x5d-\\x7e]{32,256})\"");
     private static final int MAX_PENDING = 8192;
     private static final int MAX_FAILURES = 40;
     private static final int MAX_UNKNOWN_PEER = 3;
@@ -61,8 +65,19 @@ public final class AtlinGuardHwid {
     private AtlinGuardHwid() {
     }
 
-    /** Starts the adapter after the game listener is open, when the config names a token file. */
-    public static synchronized void start() {
+    /**
+     * Starts the adapter after the game listener is open. It reads the account adapter file that
+     * AtlinGuard Setup writes on this machine, and stays off when there is none.
+     */
+    public static void start() {
+        start(defaultAdapterFile());
+    }
+
+    /**
+     * Starts the adapter with the account adapter file at path, for a GameServer that is not the
+     * main world of its machine.
+     */
+    public static synchronized void start(String path) {
 
         if (executor != null) {
             return;
@@ -70,26 +85,20 @@ public final class AtlinGuardHwid {
 
         try {
 
-            final Map<String, String> config = readConfig(Paths.get(CONFIG_FILE));
-
-            final String tokenFile = config.getOrDefault("AccountAdapterTokenFile", "");
-            if (tokenFile.isEmpty()) {
-                LOGGER.info("AtlinGuard: HWID history disabled (AccountAdapterTokenFile is not set).");
+            final Path file = Paths.get(path).toAbsolutePath();
+            if (!Files.isRegularFile(file)) {
+                LOGGER.info("AtlinGuard: HWID history disabled (no account adapter file at " + file + ").");
                 return;
             }
-
-            final String token = new String(Files.readAllBytes(Paths.get(tokenFile).toAbsolutePath()), StandardCharsets.UTF_8).trim();
-            if (token.isEmpty() || (token.indexOf('\r') >= 0) || (token.indexOf('\n') >= 0)) {
-                LOGGER.warning("AtlinGuard: HWID history unavailable (the token file must hold one line); login is unaffected.");
+            final String body = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+            final Matcher portField = PORT_FIELD.matcher(body);
+            final Matcher tokenField = TOKEN_FIELD.matcher(body);
+            final int port = portField.find() ? port(portField.group(1)) : -1;
+            if ((port < 0) || !tokenField.find()) {
+                LOGGER.warning("AtlinGuard: HWID history unavailable (the account adapter file is not valid); login is unaffected.");
                 return;
             }
-
-            final int port = port(config.getOrDefault("AtlinGatewayPort", "28930"));
-            if (port < 0) {
-                LOGGER.warning("AtlinGuard: HWID history unavailable (AtlinGatewayPort must be a number from 1 to 65535); login is unaffected.");
-                return;
-            }
-            authorization = "Bearer " + token;
+            authorization = "Bearer " + tokenField.group(1);
             loginEndpoint = new URL("http", "127.0.0.1", port, "/internal/v1/account-hwid/login");
             sessionEndpoint = new URL("http", "127.0.0.1", port, "/internal/v1/account-hwid/session");
             pendingEndpoint = new URL("http", "127.0.0.1", port, "/internal/v1/account-hwid/session/pending");
@@ -112,28 +121,13 @@ public final class AtlinGuardHwid {
         }
     }
 
-    /**
-     * Reads key = value lines. Values are taken as written, so Windows paths keep their
-     * backslashes; java.util.Properties would treat them as escapes.
-     */
-    private static Map<String, String> readConfig(Path file) throws java.io.IOException {
-
-        final Map<String, String> config = new HashMap<>();
-        if (!Files.isRegularFile(file)) {
-            return config;
+    /** Where AtlinGuard Setup writes the account adapter file on Windows, and the operator on Linux. */
+    private static String defaultAdapterFile() {
+        if (!System.getProperty("os.name", "").toLowerCase().startsWith("windows")) {
+            return LINUX_ADAPTER_FILE;
         }
-        for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
-            String text = line.trim();
-            if (text.startsWith("\uFEFF")) {
-                text = text.substring(1).trim();
-            }
-            final int separator = text.indexOf('=');
-            if (text.isEmpty() || (text.charAt(0) == '#') || (text.charAt(0) == ';') || (separator <= 0)) {
-                continue;
-            }
-            config.put(text.substring(0, separator).trim(), text.substring(separator + 1).trim());
-        }
-        return config;
+        final String programData = System.getenv("ProgramData");
+        return (((programData == null) || programData.isEmpty()) ? "C:\\ProgramData" : programData) + "\\AtlinGuard\\adapter\\account-adapter.json";
     }
 
     private static int port(String value) {

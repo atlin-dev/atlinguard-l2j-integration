@@ -159,18 +159,20 @@ The listener belongs to that one connection. `hwid` must write to that same clie
 
 ## Configuration
 
-Copy `AtlinGuard.ini` to the GameServer `config` folder and fill in the values from the server operator. The GameServer and the AtlinGateway must run on the same machine, because the adapter only talks to `127.0.0.1`.
+There is nothing to configure in the GameServer. `start()` reads the account adapter file that the server operator creates on the machine, with the AtlinGateway internal port and the adapter token:
 
-| Key | Value |
-|---|---|
-| `AccountAdapterTokenFile` | path of the token file, readable by the account that runs the GameServer; empty keeps the adapter disabled |
-| `AtlinGatewayPort` | AtlinGateway internal port on `127.0.0.1`, default `28930` |
+- Windows: `%ProgramData%\AtlinGuard\adapter\account-adapter.json`, written by **Account integration** in AtlinGuard Setup.
+- Linux: `/etc/atlinguard-adapter/account-adapter.json`, written by the operator as the operator manual describes.
+
+Without the file the adapter stays off and logs `AtlinGuard: HWID history disabled (no account adapter file at ...)`. The GameServer and the AtlinGateway must run on the same machine, because the adapter only talks to `127.0.0.1`, and the account that runs the GameServer must be able to read the file. After the operator saves the integration again, restart the GameServer so the adapter reads the new file.
+
+A second GameServer on the same machine, served by another world of the same AtlinGateway, has its own file. Call `com.atlinguard.integration.AtlinGuardHwid.start("<path of that world's file>")` instead of `start()` in that GameServer.
 
 ## Validation
 
 1. At startup the GameServer log shows `AtlinGuard: HWID history enabled.`; no `AtlinGuard` line at all means `start()` is not being called.
 2. Log in with an AtlinGuard client. The login appears in the AtlinGuard panel. With step 3, `getHWID()` returns a value within a few seconds, and it is the HWID the panel shows for that player.
 3. With step 3, open two game windows on the same computer with two accounts: both get the same HWID. A second computer gets a different one.
-4. Point `AtlinGatewayPort` to an unused port and log in again: the login works and, with step 3, `getHWID()` stays `null` and the actions that need a HWID refuse to start.
+4. Stop the AtlinGateway and log in again: the login works and, with step 3, `getHWID()` stays `null` and the actions that need a HWID refuse to start.
 
 A refused login report shows `AtlinGuard: login report not accepted` once, with the reason. A failed HWID lookup shows one line such as `AtlinGuard: HWID lookup failed (AtlinGateway unreachable); retrying, login is unaffected.` and one line when lookups work again. `HTTP 401` means a wrong token, `HTTP 404` means the account integration is off in the panel, and `HTTP 409` means the adapter is sending an address that is not the player connection. An exception thrown by `alive()` or `hwid()` shows `AtlinGuard: HWID listener failed` once, with the exception name.
