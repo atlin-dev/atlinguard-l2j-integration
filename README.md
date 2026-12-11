@@ -166,7 +166,7 @@ There is nothing to configure in the GameServer. `start()` reads the account ada
 
 Without the file the adapter stays off and logs `AtlinGuard: HWID history disabled (no account adapter file at ...)`. The GameServer and the AtlinGateway must run on the same machine, because the adapter only talks to `127.0.0.1`, and the account that runs the GameServer must be able to read the file. After the operator saves the integration again, restart the GameServer so the adapter reads the new file.
 
-A second GameServer on the same machine, served by another world of the same AtlinGateway, has its own file. Call `com.atlinguard.integration.AtlinGuardHwid.start("<path of that world's file>")` instead of `start()` in that GameServer.
+Every GameServer of the machine served by the same AtlinGuard installation, including the GameServers of additional worlds, calls `start()` and reads the same file: the AtlinGateway finds the world of each login by its connection. The account that runs each of those GameServers must be able to read the file. Only a GameServer served by a separate named installation, an advanced setup described in the operator manual, calls `com.atlinguard.integration.AtlinGuardHwid.start("<path of that installation's file>")` instead.
 
 ## Validation
 

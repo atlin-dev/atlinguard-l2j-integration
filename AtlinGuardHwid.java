@@ -74,8 +74,8 @@ public final class AtlinGuardHwid {
     }
 
     /**
-     * Starts the adapter with the account adapter file at path, for a GameServer that is not the
-     * main world of its machine.
+     * Starts the adapter with the account adapter file at path, for a GameServer served by a
+     * separate named installation. Every world of one installation uses {@link #start()}.
      */
     public static synchronized void start(String path) {
 
